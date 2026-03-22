@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="bn" class="light">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Titan Messenger</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.2/socket.io.js"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: { extend: { colors: { msgBlue: '#0084ff', darkBg: '#18191a', darkPanel: '#242526', darkHover: '#3a3b3c' } } }
+        }
+    </script>
+    <style>
+        body { margin: 0; height: 100dvh; width: 100vw; overflow: hidden; font-family: 'Segoe UI', system-ui, sans-serif; }
+        ::-webkit-scrollbar { width: 5px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: #bcc0c4; border-radius: 10px; }
+        .dark ::-webkit-scrollbar-thumb { background: #555; }
+        
+        .chat-bubble { padding: 10px 14px; max-width: 75%; font-size: 15px; word-wrap: break-word; line-height: 1.4; }
+        .sent { background-color: #0084ff; color: white; border-radius: 18px 18px 4px 18px; }
+        .received { background-color: #e4e6eb; color: black; border-radius: 18px 18px 18px 4px; }
+        .dark .received { background-color: #3e4042; color: #e4e6eb; }
+        
+        .typing-dot { width: 5px; height: 5px; background: #888; border-radius: 50%; display: inline-block; animation: typing 1.4s infinite ease-in-out; margin: 0 2px; }
+        .typing-dot:nth-child(1) { animation-delay: -0.32s; }
+        .typing-dot:nth-child(2) { animation-delay: -0.16s; }
+        @keyframes typing { 0%, 80%, 100% { transform: scale(0); } 40% { transform: scale(1); } }
+
+        .online-badge { width: 12px; height: 12px; background: #31a24c; border: 2px solid #fff; border-radius: 50%; position: absolute; bottom: 0; right: 0; }
+        .dark .online-badge { border-color: #242526; }
+    </style>
+</head>
+<body class="bg-white dark:bg-darkBg text-black dark:text-gray-100 flex flex-col h-[100dvh] select-none">
+
+    <audio id="notifySound" src="https://assets.mixkit.co/active_storage/sfx/2354/2354-preview.mp3" preload="auto"></audio>
+
+    <!-- Login Screen -->
+    <div id="loginScreen" class="fixed inset-0 z-[200] bg-white dark:bg-darkBg flex flex-col items-center justify-center p-6 transition-opacity duration-300">
+        <img src="https://upload.wikimedia.org/wikipedia/commons/b/be/Facebook_Messenger_logo_2020.svg" class="w-20 md:w-24 mb-6 drop-shadow-lg">
+        <h1 class="text-2xl md:text-3xl font-bold mb-2 text-center">Titan Messenger</h1>
+        <p class="text-gray-500 mb-6 text-center text-sm md:text-base">No bugs, pure connection.</p>
+        <div class="w-full max-w-sm">
+            <input type="text" id="nameInput" placeholder="আপনার নাম লিখুন..." onkeydown="if(event.key === 'Enter') joinChat()" class="w-full bg-gray-100 dark:bg-darkPanel border-2 border-transparent focus:border-msgBlue dark:focus:border-msgBlue p-4 rounded-xl outline-none mb-4 text-center text-lg font-semibold transition text-black dark:text-white">
+            <button onclick="joinChat()" class="w-full bg-msgBlue text-white font-bold py-4 rounded-xl hover:bg-blue-700 shadow-lg shadow-blue-500/40 transition active:scale-95 text-lg">
+                Start Chat
+            </button>
+        </div>
+    </div>
+
+    <!-- Main App Layout -->
+    <div id="mainApp" class="hidden flex-1 h-full w-full overflow-hidden flex-col md:flex-row">
+        
+        <!-- Sidebar -->
+        <div id="sidebar" class="w-full md:w-[320px] lg:w-[360px] flex flex-col h-full border-r dark:border-gray-700 bg-white dark:bg-darkPanel shrink-0">
+            <div class="p-4 flex justify-between items-center shrink-0">
+                <div class="flex items-center gap-3">
+                    <div class="relative w-10 h-10 cursor-pointer" onclick="toggleSettings()">
+                        <img id="myAvatar" src="" class="rounded-full w-full h-full border border-gray-200 dark:border-gray-600 bg-white">
+                        <div class="online-badge"></div>
+                    </div>
+                    <h2 class="font-bold text-xl md:text-2xl">Chats</h2>
+                </div>
+                <button onclick="toggleSettings()" class="w-9 h-9 bg-gray-100 dark:bg-darkHover rounded-full flex items-center justify-center hover:bg-gray-200 transition">
+                    <i class="fas fa-cog"></i>
+                </button>
+            </div>
+            
+            <div class="px-4 pb-2 shrink-0">
+                <div class="bg-gray-100 dark:bg-darkHover rounded-full flex items-center px-4 py-2">
+                    <i class="fas fa-search text-gray-500"></i>
+                    <input type="text" placeholder="Search users..." class="bg-transparent outline-none ml-2 w-full text-sm text-black dark:text-white">
+                </div>
+            </div>
+
+            <!-- Online Users List -->
+            <div class="flex-1 overflow-y-auto p-2" id="onlineUserContainer"></div>
+        </div>
+
+        <!-- Chat Area -->
+        <div id="chatArea" class="hidden md:flex flex-1 flex-col h-full bg-white dark:bg-darkBg relative">
+            <!-- Chat Header -->
+            <header class="h-16 border-b dark:border-gray-700 flex items-center justify-between px-4 bg-white/95 dark:bg-darkBg/95 backdrop-blur z-10 shrink-0 shadow-sm">
+                <div class="flex items-center gap-3">
+                    <button class="md:hidden text-msgBlue text-xl mr-1 p-2" onclick="closeMobileChat()">
+                        <i class="fas fa-arrow-left"></i>
+                    </button>
+                    <div class="relative w-10 h-10 shrink-0">
+                        <img src="https://upload.wikimedia.org/wikipedia/commons/b/be/Facebook_Messenger_logo_2020.svg" class="rounded-full w-full h-full">
+                        <div class="online-badge"></div>
+                    </div>
+                    <div class="overflow-hidden">
+                        <h2 class="font-bold text-[16px] leading-tight truncate">Global Room</h2>
+                        <p class="text-[12px] text-green-500 font-semibold" id="activeCountTxt">Active now</p>
+                    </div>
+                </div>
+                <div class="flex gap-4 text-msgBlue text-xl shrink-0">
+                    <i class="fas fa-info-circle cursor-pointer hover:bg-gray-100 dark:hover:bg-darkHover p-2 rounded-full"></i>
+                </div>
+            </header>
+
+            <div id="noticeArea" class="hidden bg-red-500 text-white text-center py-2 font-bold px-4 text-sm z-20 shadow-md"></div>
+
+            <div id="chatWindow" class="flex-1 overflow-y-auto p-4 flex flex-col gap-2 relative scroll-smooth">
+                <div class="text-center my-8 shrink-0">
+                    <img src="https://upload.wikimedia.org/wikipedia/commons/b/be/Facebook_Messenger_logo_2020.svg" class="w-16 h-16 mx-auto mb-3">
+                    <h3 class="font-bold text-xl">Titan Messenger</h3>
+                    <p class="text-sm text-gray-500">Global Chat Network</p>
+                </div>
+            </div>
+
+            <div id="typingIndicator" class="hidden px-4 py-1 text-xs text-gray-500 items-center gap-2 shrink-0">
+                <div class="bg-gray-100 dark:bg-darkHover rounded-full px-3 py-2 flex items-center">
+                    <span class="typing-dot"></span><span class="typing-dot"></span><span class="typing-dot"></span>
+                </div>
+                <span id="typingText" class="truncate"></span>
+            </div>
+
+            <div id="imagePreviewContainer" class="hidden px-4 py-2 border-t dark:border-gray-700 bg-gray-50 dark:bg-darkPanel relative shrink-0">
+                <button onclick="removeImage()" class="absolute top-2 right-4 bg-gray-800 text-white rounded-full w-7 h-7 flex items-center justify-center hover:bg-red-500 transition shadow">&times;</button>
+                <img id="imagePreview" src="" class="h-20 md:h-24 rounded-xl object-cover border dark:border-gray-600 shadow-sm">
+            </div>
+
+            <footer class="p-3 bg-white dark:bg-darkBg border-t dark:border-gray-700 flex items-end gap-2 shrink-0 w-full">
+                <div class="flex gap-2 text-msgBlue text-[22px] pb-1.5 shrink-0">
+                    <label for="fileInput" class="cursor-pointer">
+                        <i class="fas fa-image hover:bg-gray-100 dark:hover:bg-darkHover rounded-full p-1.5 transition"></i>
+                    </label>
+                    <input type="file" id="fileInput" accept="image/*" class="hidden" onchange="previewImage(event)">
+                </div>
+                
+                <div class="flex-1 bg-gray-100 dark:bg-darkHover rounded-3xl flex items-center px-4 py-2 min-h-[40px] relative">
+                    <textarea id="msgInput" rows="1" placeholder="Type a message..." class="bg-transparent flex-1 outline-none text-[15px] resize-none max-h-[100px] text-black dark:text-white" oninput="handleTyping(); autoGrow(this);" onkeydown="handleEnter(event)"></textarea>
+                </div>
+                
+                <button onclick="sendMessage()" id="sendBtn" class="text-msgBlue pb-1 shrink-0 hover:bg-gray-100 dark:hover:bg-darkHover rounded-full p-2 transition">
+                    <i class="fas fa-solid fa-paper-plane text-[22px]"></i>
+                </button>
+            </footer>
+        </div>
+    </div>
+
+    <!-- Settings Modal -->
+    <div id="settingsModal" class="fixed inset-0 bg-black/60 z-[300] hidden items-center justify-center backdrop-blur-sm">
+        <div class="bg-white dark:bg-darkPanel w-full max-w-sm rounded-2xl p-5 shadow-2xl mx-4">
+            <div class="flex justify-between items-center mb-6">
+                <h3 class="font-bold text-xl">Settings</h3>
+                <button onclick="toggleSettings()" class="text-gray-500 text-2xl leading-none">&times;</button>
+            </div>
+            <div class="flex items-center gap-4 mb-6 border-b dark:border-gray-700 pb-6">
+                <img id="settingsAvatar" src="" class="w-16 h-16 rounded-full border bg-white">
+                <div class="overflow-hidden">
+                    <h4 class="font-bold text-xl truncate" id="settingsName">Name</h4>
+                    <p class="text-sm text-green-500 font-semibold">• Active</p>
+                </div>
+            </div>
+            <div class="space-y-2">
+                <div class="flex justify-between items-center p-3 hover:bg-gray-100 dark:hover:bg-darkHover rounded-xl cursor-pointer" onclick="toggleTheme()">
+                    <div class="flex items-center gap-3">
+                        <div class="w-9 h-9 rounded-full bg-black dark:bg-gray-600 flex items-center justify-center text-white"><i class="fas fa-moon"></i></div>
+                        <span class="font-semibold text-[16px]">Dark Mode</span>
+                    </div>
+                </div>
+                <div class="flex justify-between items-center p-3 hover:bg-red-50 dark:hover:bg-red-900/20 text-red-500 rounded-xl cursor-pointer" onclick="location.reload()">
+                    <div class="flex items-center gap-3">
+                        <div class="w-9 h-9 rounded-full bg-red-100 dark:bg-red-900/50 flex items-center justify-center"><i class="fas fa-sign-out-alt"></i></div>
+                        <span class="font-semibold text-[16px]">Log Out</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Image Modal -->
+    <div id="imageModal" class="fixed inset-0 bg-black/95 z-[400] hidden items-center justify-center" onclick="this.style.display='none'">
+        <img id="fullImage" src="" class="max-w-[95%] max-h-[95%] object-contain rounded-lg">
+    </div>
+
+    <!-- Direct Warning Modal -->
+    <div id="warningModal" class="fixed inset-0 bg-red-900/90 z-[500] hidden items-center justify-center p-4">
+        <div class="bg-white p-6 rounded-2xl text-center max-w-sm w-full shadow-2xl">
+            <i class="fas fa-exclamation-triangle text-red-600 text-5xl mb-4"></i>
+            <h2 class="text-2xl font-bold text-black mb-2">ADMIN WARNING</h2>
+            <p id="warningTxt" class="text-gray-700 mb-6 font-semibold"></p>
+            <button onclick="document.getElementById('warningModal').style.display='none'" class="bg-red-600 text-white px-6 py-2 rounded-lg font-bold w-full">I Understand</button>
+        </div>
+    </div>
+
+    <script>
+        // Note: For hosting, replace with your backend URL (e.g., https://your-app.onrender.com)
+        const socket = io(); 
+        let myName = "";
+        let base64Image = null;
+        let typingTimeout = null;
+        let chatLocked = false;
+        const notifySound = document.getElementById('notifySound');
+
+        if (localStorage.theme === 'dark') document.documentElement.classList.add('dark');
+
+        function toggleTheme() {
+            document.documentElement.classList.toggle('dark');
+            localStorage.theme = document.documentElement.classList.contains('dark') ? 'dark' : 'light';
+        }
+
+        function joinChat() {
+            const input = document.getElementById('nameInput');
+            if(!input.value.trim()) return;
+            myName = input.value.trim();
+            
+            const avatarUrl = `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(myName)}`;
+            document.getElementById('myAvatar').src = avatarUrl;
+            document.getElementById('settingsAvatar').src = avatarUrl;
+            document.getElementById('settingsName').innerText = myName;
+            
+            document.getElementById('loginScreen').style.opacity = '0';
+            setTimeout(() => {
+                document.getElementById('loginScreen').style.display = 'none';
+                document.getElementById('mainApp').classList.remove('hidden');
+                document.getElementById('mainApp').classList.add('flex');
+            }, 300);
+            
+            socket.emit('join', {name: myName, avatar: avatarUrl});
+        }
+
+        function openMobileChat() {
+            if(window.innerWidth < 768) {
+                document.getElementById('sidebar').classList.add('hidden');
+                document.getElementById('chatArea').classList.remove('hidden');
+                document.getElementById('chatArea').classList.add('flex');
+                scrollToBottom();
+            }
+        }
+        function closeMobileChat() {
+            if(window.innerWidth < 768) {
+                document.getElementById('sidebar').classList.remove('hidden');
+                document.getElementById('chatArea').classList.add('hidden');
+                document.getElementById('chatArea').classList.remove('flex');
+            }
+        }
+
+        function scrollToBottom() {
+            const cw = document.getElementById('chatWindow');
+            cw.scrollTop = cw.scrollHeight;
+        }
+
+        function autoGrow(element) {
+            element.style.height = "5px";
+            element.style.height = (element.scrollHeight) + "px";
+        }
+
+        function handleEnter(e) {
+            if(e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                sendMessage();
+            }
+        }
+
+        function handleTyping() {
+            if(chatLocked) return;
+            socket.emit('typing', {name: myName, isTyping: true});
+            clearTimeout(typingTimeout);
+            typingTimeout = setTimeout(() => socket.emit('typing', {name: myName, isTyping: false}), 2000);
+        }
+
+        function previewImage(event) {
+            const file = event.target.files[0];
+            if(!file) return;
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                base64Image = e.target.result;
+                document.getElementById('imagePreview').src = base64Image;
+                document.getElementById('imagePreviewContainer').style.display = 'block';
+                document.getElementById('msgInput').focus();
+                scrollToBottom();
+            };
+            reader.readAsDataURL(file);
+        }
+        function removeImage() {
+            base64Image = null;
+            document.getElementById('fileInput').value = "";
+            document.getElementById('imagePreviewContainer').style.display = 'none';
+        }
+        function viewImage(src) {
+            document.getElementById('fullImage').src = src;
+            document.getElementById('imageModal').style.display = 'flex';
+        }
+
+        function sendMessage() {
+            if(chatLocked) return alert("Chat is currently locked by Admin.");
+            const input = document.getElementById('msgInput');
+            const text = input.value.trim();
+            if(!text && !base64Image) return;
+
+            const timeString = new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
+            socket.emit('chat_msg', { name: myName, text: text, image: base64Image, time: timeString });
+            
+            input.value = "";
+            input.style.height = "auto";
+            removeImage();
+            socket.emit('typing', {name: myName, isTyping: false});
+        }
+
+        function renderMessage(data) {
+            const container = document.getElementById('chatWindow');
+            const isMe = data.name === myName;
+            
+            if(!isMe) notifySound.play().catch(()=>{});
+            
+            let imgHtml = data.image ? `<img src="${data.image}" onload="scrollToBottom()" class="w-48 sm:w-64 rounded-xl mt-1 cursor-pointer border dark:border-gray-600 shadow-sm" onclick="viewImage('${data.image}')">` : "";
+            let textHtml = data.text ? `<div>${data.text}</div>` : "";
+            
+            const msgHtml = `
+                <div class="flex gap-2 w-full ${isMe ? 'justify-end' : 'justify-start'} group mb-2">
+                    ${!isMe ? `<img src="https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(data.name)}" class="w-7 h-7 rounded-full self-end mb-1 shrink-0 bg-white">` : ''}
+                    <div class="flex flex-col ${isMe ? 'items-end' : 'items-start'} max-w-[85%] sm:max-w-[70%]">
+                        ${!isMe ? `<span class="text-[11px] text-gray-500 dark:text-gray-400 ml-1 mb-0.5 truncate">${data.name}</span>` : ''}
+                        <div class="flex items-center gap-2 ${isMe ? 'flex-row-reverse' : 'flex-row'}">
+                            <div class="chat-bubble ${isMe ? 'sent' : 'received'} shadow-sm">
+                                ${textHtml}
+                                ${imgHtml}
+                            </div>
+                            <span class="text-[10px] text-gray-400 opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap">${data.time}</span>
+                        </div>
+                    </div>
+                </div>
+            `;
+            container.insertAdjacentHTML('beforeend', msgHtml);
+            scrollToBottom();
+        }
+
+        socket.on('receive_msg', (data) => renderMessage(data));
+        socket.on('load_history', (history) => {
+            document.getElementById('chatWindow').innerHTML = '<div class="text-center my-8 shrink-0"><img src="https://upload.wikimedia.org/wikipedia/commons/b/be/Facebook_Messenger_logo_2020.svg" class="w-16 h-16 mx-auto mb-3"><h3 class="font-bold text-xl">Titan Messenger</h3><p class="text-sm text-gray-500">Global Chat Network</p></div>';
+            history.forEach(msg => renderMessage(msg));
+        });
+
+        socket.on('update_users', (userObj) => {
+            const container = document.getElementById('onlineUserContainer');
+            const usersList = Object.values(userObj);
+            document.getElementById('activeCountTxt').innerText = `${usersList.length} Active Users`;
+            container.innerHTML = usersList.map(u => `
+                <div class="flex items-center gap-3 p-2 hover:bg-gray-100 dark:hover:bg-darkHover rounded-xl cursor-pointer transition" onclick="openMobileChat()">
+                    <div class="relative w-12 h-12 shrink-0">
+                        <img src="${u.avatar}" class="rounded-full w-full h-full bg-white border dark:border-gray-600">
+                        <div class="online-badge"></div>
+                    </div>
+                    <div class="flex-1 overflow-hidden">
+                        <h4 class="font-semibold text-[15px] truncate text-black dark:text-white">${u.name} ${u.name === myName ? '(You)' : ''}</h4>
+                        <p class="text-[12px] text-msgBlue font-medium truncate">Online now</p>
+                    </div>
+                </div>
+            `).join('');
+        });
+
+        socket.on('user_typing', (data) => {
+            const ind = document.getElementById('typingIndicator');
+            const txt = document.getElementById('typingText');
+            const typingList = Object.keys(data).filter(n => data[n] && n !== myName);
+            
+            if(typingList.length > 0) {
+                txt.innerText = typingList.join(', ') + (typingList.length > 1 ? " are typing..." : " is typing...");
+                ind.style.display = 'flex';
+                scrollToBottom();
+            } else {
+                ind.style.display = 'none';
+            }
+        });
+
+        socket.on('admin_alert', (text) => {
+            const area = document.getElementById('noticeArea');
+            area.innerText = text;
+            area.classList.remove('hidden');
+            setTimeout(() => area.classList.add('hidden'), 8000);
+        });
+
+        socket.on('system_action', (data) => {
+            const cmd = data.cmd;
+            if(cmd === 'kicked') {
+                alert("You have been KICKED by the Admin.");
+                location.reload();
+            } else if(cmd === 'clear_chat') {
+                document.getElementById('chatWindow').innerHTML = '<div class="text-center text-gray-500 my-8 text-sm bg-gray-100 dark:bg-darkHover rounded-xl p-3 inline-block mx-auto">Chat history has been purged by Admin.</div>';
+            } else if(cmd === 'lock_chat') {
+                chatLocked = data.locked;
+                const inp = document.getElementById('msgInput');
+                if(chatLocked) {
+                    inp.disabled = true;
+                    inp.placeholder = "🔒 Chat is locked by Admin.";
+                    document.getElementById('sendBtn').classList.add('opacity-50', 'pointer-events-none');
+                } else {
+                    inp.disabled = false;
+                    inp.placeholder = "Type a message...";
+                    document.getElementById('sendBtn').classList.remove('opacity-50', 'pointer-events-none');
+                }
+            } else if(cmd === 'warn_user') {
+                document.getElementById('warningTxt').innerText = data.text;
+                document.getElementById('warningModal').style.display = 'flex';
+                notifySound.play();
+            } else if(cmd === 'force_theme') {
+                if(data.theme === 'dark') document.documentElement.classList.add('dark');
+                else document.documentElement.classList.remove('dark');
+            } else if(cmd === 'name_changed') {
+                myName = data.newName;
+                document.getElementById('settingsName').innerText = myName;
+                document.getElementById('myAvatar').src = data.newAvatar;
+                document.getElementById('settingsAvatar').src = data.newAvatar;
+                alert(`Admin has renamed you to: ${myName}`);
+            } else if(cmd === 'maintenance') {
+                if(data.status === true){
+                    alert("Server is going down for maintenance. You are disconnected.");
+                    location.reload();
+                } else {
+                    // Maintenance turned off, optional alert
+                }
+            }
+        });
+
+        function toggleSettings() {
+            const modal = document.getElementById('settingsModal');
+            modal.style.display = modal.style.display === 'flex' ? 'none' : 'flex';
+        }
+    </script>
+</body>
+</html>
+
